@@ -93,6 +93,7 @@ switch ($_POST['action'] ?? '') {
             'device'  => get_device($deviceId),
             'message' => 'Mode set to ' . $op,
         ]);
+        return;
 
     default:
         json_response(['ok' => false, 'error' => 'Unknown action'], 400);
@@ -100,10 +101,12 @@ switch ($_POST['action'] ?? '') {
 
 apply_light_state($deviceId, $target, 'web');
 
-// Any real manual web command takes ownership: leave AUTO so the LDR
-// stops fighting the user's button press. (The op_mode case returns
-// earlier, so reaching here means a genuine on/off/brightness/color cmd.)
-set_op_mode($deviceId, 'manual');
+// NOTE: We deliberately do NOT force op_mode to 'manual' here.
+// Clicking ON/OFF/Toggle/Brightness/Color must NOT kick the device
+// out of AUTO or SCHEDULE mode — the user explicitly chooses the
+// operating mode via the mode buttons. The LDR/schedule continues to
+// own the relay in AUTO/SCHEDULE; manual commands only take effect
+// when the user has selected MANUAL mode.
 
 if (!empty($target['is_on']) && empty($device['is_on'])) {
     record_energy_turn_on($deviceId);

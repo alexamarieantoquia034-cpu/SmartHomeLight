@@ -16,10 +16,9 @@ $lightsOn = 0;
 $totalWatts = 0.0;
 foreach ($devices as $d) {
     if ($d['online']) { $online++; }
-    // Count EVERY light by its desired state, exactly like index.php does on
-    // the first render. Counting only online devices here made the headline
-    // tiles change a few seconds after the page had already been painted.
-    if ($d['is_on']) {
+    // Count lights by the hardware-reported state (shown_on), so the headline
+    // tiles reflect what the LED is actually doing rather than a stale request.
+    if ($d['shown_on']) {
         $lightsOn++;
         $totalWatts += $d['watts'];
     }

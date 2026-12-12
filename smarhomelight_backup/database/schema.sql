@@ -77,7 +77,7 @@ CREATE TABLE IF NOT EXISTS `commands` (
   `device_id`   INT UNSIGNED NOT NULL,
   `command`     VARCHAR(32)  NOT NULL,
   `payload`     TEXT         NULL,
-  `status`      ENUM('pending','sent','done','failed') NOT NULL DEFAULT 'pending',
+  `status`      ENUM('pending','sent','acknowledged','done','failed') NOT NULL DEFAULT 'pending',
   `created_at`  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `executed_at` DATETIME     NULL DEFAULT NULL,
   PRIMARY KEY (`id`),

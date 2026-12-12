@@ -3,8 +3,8 @@
  * API: ESP32 heartbeat - reports real hardware state after acting.
  *
  * POST /api/device_heartbeat.php
- * Body (JSON or form): key, is_on, brightness, r, g, b, mode, rssi, ip,
- *                       firmware, free_heap, uptime_s
+ * Body (JSON or form): key, ldr, room_dark, is_on, brightness, r, g, b,
+ *                       mode, auto, rssi, ip, firmware, free_heap, uptime_s
  *
  * Used to confirm what the ESP32 actually did (rather than what was asked)
  * and to trigger energy accounting on an off -> on transition.
@@ -23,7 +23,7 @@ if ($raw !== '') {
         $in = $decoded;
     }
 }
-$in = array_merge($_GET, $in);
+$in = array_merge($_GET, $_POST, $in);
 
 $key = trim((string)($in['key'] ?? ''));
 if ($key === '') {
@@ -57,6 +57,7 @@ $stmt->execute([
 
 // Was the light already reporting ON before this heartbeat?
 $wasOn = (int)($device['actual_on'] ?? 0);
+$wasDark = (int)($device['room_dark'] ?? 0);
 
 ensure_state_row($deviceId);
 $isOn = clamp_int($in['is_on'] ?? 0, 0, 1);
@@ -79,7 +80,7 @@ $stmt->execute([
     clamp_channel($in['b'] ?? 175),
     in_array($mode, ['white', 'color'], true) ? $mode : 'white',
     clamp_int($in['ldr'] ?? 0, 0, 4095),
-    isset($in['room_dark']) ? clamp_int($in['room_dark'], 0, 1) : null,
+    isset($in['room_dark']) ? clamp_int($in['room_dark'], 0, 1) : $wasDark,
     $deviceId,
 ]);
 
@@ -128,16 +129,32 @@ if (isset($in['op_mode']) && in_array($in['op_mode'], ['auto', 'manual', 'schedu
 // the user's command in light_state.
 if (!empty($in['auto']) && $dbMode === 'auto') {
     $autoBri = clamp_int($in['brightness'] ?? 0, 0, 100);
-    db()->prepare(
-        'UPDATE light_state SET is_on = ?, brightness = ? WHERE device_id = ?'
-    )->execute([$isOn, $autoBri, $deviceId]);
-    log_activity($deviceId, 'esp32', 'auto_' . ($isOn ? 'on' : 'off'),
-        'ldr=' . (int)($in['ldr'] ?? 0) . ' room_dark=' . (int)($in['room_dark'] ?? 0));
+    $isDark = isset($in['room_dark']) ? clamp_int($in['room_dark'], 0, 1) : $wasDark;
+
+    // Mirror only real transitions. Updating on every heartbeat would rewrite
+    // light_state and fill activity_log with duplicate auto_on/auto_off rows.
+    if ($isOn !== $wasOn || $isDark !== $wasDark) {
+        db()->prepare(
+            'UPDATE light_state SET is_on = ?, brightness = ? WHERE device_id = ?'
+        )->execute([$isOn, $autoBri, $deviceId]);
+
+        if ($isOn !== $wasOn) {
+            log_activity($deviceId, 'esp32', 'auto_' . ($isOn ? 'on' : 'off'),
+                'ldr=' . (int)($in['ldr'] ?? 0) . ' room_dark=' . (int)($in['room_dark'] ?? 0));
+        } else {
+            log_activity($deviceId, 'esp32', 'auto_sensor',
+                'ldr=' . (int)($in['ldr'] ?? 0) . ' room_dark=' . $isDark);
+        }
+    }
 }
 
-// Acknowledge any command the device has finished executing.
-db()->prepare("UPDATE commands SET status='done', executed_at=NOW()
-              WHERE device_id = ? AND status='sent'")->execute([$deviceId]);
+// Heartbeat reports actual hardware state.
+// Command acknowledgment is handled by a dedicated endpoint (api/device_command_ack.php).
+// The backend does NOT automatically mark commands as 'done' here - that would bypass
+// the ESP32's explicit acknowledgment and could lose commands if the ACK is lost.
+// Previously this endpoint flipped commands to 'done' after arriving in a heartbeat,
+// which could overwrite newer website requests and did not guarantee the ESP32 actually
+// executed the command. That mechanism has been removed in favor of explicit acknowledgment.
 
 json_response([
     'ok'      => true,

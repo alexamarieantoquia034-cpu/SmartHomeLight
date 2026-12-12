@@ -3,6 +3,8 @@
  * API: dashboard statistics for LightSync features.
  *
  * GET /api/stats.php
+ * GET /api/stats.php?period=today    -> { hours: [{label, minutes}, ...] }
+ * GET /api/stats.php?period=week     -> { days: [{label, hours}, ...] }
  *
  * Returns device counts, mode breakdown, power/energy overview,
  * living room device details, today's hourly usage (minutes) and the
@@ -21,6 +23,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
     json_response(['ok' => false, 'error' => 'GET required'], 405);
 }
 
+$period = $_GET['period'] ?? 'full';
+
 $devices = get_devices();
 
 $total       = count($devices);
@@ -33,7 +37,7 @@ $livingRoom  = [];
 
 foreach ($devices as $d) {
     if ($d['online']) { $online++; } else { $offline++; }
-    if ($d['is_on'])  { $lightsOn++; $totalWatts += $d['watts']; }
+    if ($d['shown_on']) { $lightsOn++; $totalWatts += $d['watts']; }
 
     $m = $d['op_mode'] ?? 'auto';
     if (array_key_exists($m, $modes)) { $modes[$m]++; }
@@ -42,9 +46,9 @@ foreach ($devices as $d) {
         $livingRoom[] = [
             'id'        => (int)$d['id'],
             'name'      => $d['name'],
-            'is_on'     => (int)$d['is_on'],
+            'is_on'     => (int)$d['shown_on'],
             'actual_on' => (int)$d['actual_on'],
-            'brightness'=> (int)$d['brightness'],
+            'brightness'=> (int)$d['shown_brightness'],
             'watts'     => (float)$d['watts'],
             'online'    => (bool)$d['online'],
             'ldr'       => (int)($d['ldr'] ?? 0),
@@ -127,6 +131,32 @@ foreach ($todayActions as $a) {
     $actionMap[$a['action']] = (int)$a['cnt'];
 }
 
+// Handle period-specific responses for dashboard charts
+if ($period === 'today') {
+    $hours = [];
+    foreach ($todayLabels as $idx => $label) {
+        $hours[] = ['label' => $label, 'minutes' => $todayMinutes[$idx]];
+    }
+    json_response([
+        'ok'    => true,
+        'hours' => $hours,
+    ]);
+    return;
+}
+
+if ($period === 'week') {
+    $days = [];
+    foreach ($weekLabels as $idx => $label) {
+        $days[] = ['label' => $label, 'hours' => $weekHours[$idx]];
+    }
+    json_response([
+        'ok'   => true,
+        'days' => $days,
+    ]);
+    return;
+}
+
+// Full response (default)
 json_response([
     'ok'      => true,
     'summary' => [

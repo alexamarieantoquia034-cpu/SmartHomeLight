@@ -2845,7 +2845,7 @@ CREATE TABLE `commands` (
   `device_id` int(10) UNSIGNED NOT NULL,
   `command` varchar(32) NOT NULL,
   `payload` text DEFAULT NULL,
-  `status` enum('pending','sent','done','failed') NOT NULL DEFAULT 'pending',
+  `status` enum('pending','sent','acknowledged','done','failed') NOT NULL DEFAULT 'pending',
   `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
   `executed_at` datetime DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -82,9 +82,18 @@
         window.location.href = api('login.php');
         throw new Error('Session expired');
       }
-      var json = await res.json().catch(function () {
-        return { ok: false, error: 'Bad response' };
-      });
+
+      // Try to parse JSON; if it fails, capture the raw text for diagnostics.
+      var text = await res.text().catch(function () { return ''; });
+      var json;
+      try {
+        json = text ? JSON.parse(text) : { ok: false, error: 'Empty response' };
+      } catch (parseErr) {
+        // JSON parse failed - the server likely returned HTML (PHP error/warning)
+        var preview = text.substring(0, 200).replace(/[\n\r]+/g, ' ');
+        throw new Error('Server returned invalid JSON (HTTP ' + res.status + '): ' + preview);
+      }
+
       if (!json.ok) throw new Error(json.error || 'Request failed');
       return json;
     } catch (err) {
@@ -284,7 +293,8 @@
      RENDER / POLLING
      ========================================================== */
   function paintCard(card, d) {
-    card.classList.toggle('is-on', !!d.is_on);
+    var shownOn = !!d.shown_on;
+    card.classList.toggle('is-on', shownOn);
     card.classList.toggle('is-offline', !d.online);
 
     var rgb    = d.color_r + ',' + d.color_g + ',' + d.color_b;
@@ -293,19 +303,19 @@
     var icon   = card.querySelector('.bulb-icon');
 
     if (bulb) {
-      bulb.style.background = d.is_on
+      bulb.style.background = shownOn
         ? 'rgba(' + rgb + ',' + dim.toFixed(2) + ')'
         : 'rgba(120,130,150,.10)';
-      bulb.style.boxShadow = d.is_on
+      bulb.style.boxShadow = shownOn
         ? '0 0 46px rgba(' + rgb + ',.55), inset 0 0 26px rgba(' + rgb + ',.35)'
         : 'none';
-      bulb.style.opacity = d.is_on ? '1' : (0.45 + 0.55 * (d.brightness / 100)).toFixed(2);
+      bulb.style.opacity = shownOn ? '1' : (0.45 + 0.55 * (d.brightness / 100)).toFixed(2);
     }
-    if (icon) icon.textContent = d.is_on ? '\uD83D\uDDA1' : '\uD83C\uDF19';
+    if (icon) icon.textContent = shownOn ? '\uD83D\uDDA1' : '\uD83C\uDF19';
 
     // tint the top of the card with the live colour
     card.style.setProperty('--wash',
-      d.is_on ? 'rgba(' + rgb + ',.16)' : 'transparent');
+      shownOn ? 'rgba(' + rgb + ',.16)' : 'transparent');
 
     var setText = function (role, text) {
       var el = card.querySelector('[data-role="' + role + '"]');
@@ -321,7 +331,7 @@
     if (!reported) stateTxt += ' \u00b7 no report yet';
     else if (d.online && !d.in_sync) stateTxt += ' \u00b7 pending';
     setText('state', stateTxt);
-    setText('brightness', d.brightness + '%');
+    setText('brightness', (d.shown_brightness || 0) + '%');
     setText('brightness-label', d.brightness + '%');
     setText('power', Number(d.watts).toFixed(1) + ' W');
 
@@ -362,9 +372,9 @@
 
     var btn = card.querySelector('[data-action="toggle"]');
     if (btn) {
-      var label = d.is_on ? 'Turn off' : 'Turn on';
+      var label = shownOn ? 'Turn off' : 'Turn on';
       if (btn.textContent.trim() !== label) btn.textContent = label;
-      btn.classList.toggle('on', !!d.is_on);
+      btn.classList.toggle('on', shownOn);
       // Do NOT disable when offline: light_action.php queues the command and
       // device_poll.php replays it the moment the ESP32 reconnects.
       btn.classList.toggle('is-queued', !d.online);

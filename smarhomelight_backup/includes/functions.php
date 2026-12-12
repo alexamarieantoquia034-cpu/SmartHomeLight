@@ -6,6 +6,12 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/db.php';
 
+// ---- Suppress PHP error output so it never contaminates JSON responses ----
+// Log errors to the web server error log instead of sending them to the client.
+ini_set('display_errors', '0');
+ini_set('log_errors', '1');
+error_reporting(E_ALL & ~E_DEPRECATED & ~E_STRICT);
+
 /** Build a base URL that works in a subfolder or the Apache document root. */
 function base_url(): string
 {
@@ -396,11 +402,31 @@ function get_devices(): array
         $d['op_mode'] = in_array($d['op_mode'] ?? 'auto', ['auto', 'manual', 'schedule'], true)
             ? ($d['op_mode'] ?? 'auto') : 'auto';
 
+        // Display state = what the hardware last reported. Before the first
+        // heartbeat there is no physical report, so fall back to desired state.
+        $reported = !empty($d['reported_at']);
+        $d['shown_on'] = $reported ? $d['actual_on'] : $d['is_on'];
+        $d['shown_brightness'] = $reported ? $d['actual_brightness'] : $d['brightness'];
+
+        // Latest sensor/status timestamp for the dashboard. last_seen is
+        // refreshed by the ESP32 poll (which carries the LDR reading); reported_at
+        // is refreshed by the heartbeat that confirms the physical relay state.
+        $latestTs = null;
+        foreach (['last_seen', 'reported_at'] as $tsField) {
+            if (!empty($d[$tsField])) {
+                $ts = strtotime((string)$d[$tsField]);
+                if ($ts !== false && ($latestTs === null || $ts > $latestTs)) {
+                    $latestTs = $ts;
+                }
+            }
+        }
+        $d['last_update'] = $latestTs !== null ? date('c', $latestTs) : null;
+
         // in_sync = the hardware has caught up with the command.
         $d['in_sync'] = ($d['actual_on'] === $d['is_on']
                          && $d['actual_brightness'] === $d['brightness']);
 
-        $d['watts'] = $d['is_on'] ? round($watts * ($d['brightness'] / 100), 2) : 0.0;
+        $d['watts'] = $d['shown_on'] ? round($watts * ($d['shown_brightness'] / 100), 2) : 0.0;
     }
     unset($d);
 
@@ -484,12 +510,20 @@ function render_header(string $title, string $active = ''): void
     $user  = current_username();
     $flash = $_SESSION['flash'] ?? '';
     unset($_SESSION['flash']); // one-shot message
+    
+    // Get devices for connection status
+    $devices = get_devices();
+    $totalOnline = 0;
+    foreach ($devices as $d) {
+        if ($d['online']) { $totalOnline++; }
+    }
 
     $nav = [
-        'dashboard' => ['index.php',     'Dashboard', "\u{1F3E0}"],
-        'devices'   => ['devices.php',   'Devices',   "\u{1F4F1}"],
-        'schedules' => ['schedules.php', 'Schedules', "\u{23F0}"],
-        'history'   => ['history.php',   'History',   "\u{1F4CA}"],
+        'dashboard'    => ['index.php',      'Dashboard',     '<i class="fa-solid fa-house"></i>'],
+        'lightcontrol' => ['lightroom.php',  'Light Control', '<i class="fa-solid fa-lightbulb"></i>'],
+        'devices'      => ['devices.php',    'Devices',       '<i class="fa-solid fa-mobile-screen-button"></i>'],
+        'schedules'    => ['schedules.php',  'Schedules',     '<i class="fa-solid fa-clock"></i>'],
+        'history'      => ['history.php',    'History',       '<i class="fa-solid fa-chart-column"></i>'],
     ];
     ?>
 <!DOCTYPE html>
@@ -500,17 +534,47 @@ function render_header(string $title, string $active = ''): void
 <meta name="color-scheme" content="dark">
 <title><?= e($title) ?> &middot; <?= e($site) ?></title>
 <link rel="stylesheet" href="<?= url('assets/css/style.css') ?>">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css">
 <link rel="icon" href="<?= url('assets/favicon.svg') ?>" type="image/svg+xml">
 </head>
 <body>
-<header class="topbar">
-  <div class="brand">
-    <span class="logo" aria-hidden="true">&#128161;</span>
-    <?= e($site) ?>
+
+<!-- Top Header Bar (Desktop Only) -->
+<div class="global-header">
+  <div class="global-header-left">
+    <button class="mobile-menu-btn" type="button" aria-label="Menu">
+      <i class="fa-solid fa-bars"></i>
+    </button>
+    <div class="global-header-brand">
+      <div class="global-header-logo">
+        <i class="fa-solid fa-lightbulb"></i>
+      </div>
+      <div class="global-header-text">
+        <div class="global-header-title">LightSync</div>
+        <div class="global-header-subtitle">Living Room</div>
+      </div>
+    </div>
   </div>
+  
+  <div class="global-header-right">
+    <div class="global-header-datetime">
+      <div class="global-header-time" id="globalTime"><?= date('h:i:s A') ?></div>
+      <div class="global-header-date" id="globalDate"><?= date('l, F d, Y') ?></div>
+    </div>
+    
+    <div class="global-header-status <?= $totalOnline > 0 ? 'connected' : 'disconnected' ?>">
+      <i class="fa-solid fa-circle-dot"></i>
+      ESP32 <?= $totalOnline > 0 ? 'Connected' : 'Disconnected' ?>
+    </div>
+    
+    <div class="global-header-profile" title="<?= e($user) ?>">
+      <i class="fa-solid fa-user"></i>
+    </div>
+  </div>
+</div>
 
-  <button class="nav-toggle" type="button" aria-label="Toggle navigation">&#9776;</button>
-
+<!-- Sidebar Navigation -->
+<header class="topbar">
   <nav class="nav">
     <?php foreach ($nav as $key => [$file, $label, $icon]): ?>
       <a class="<?= $active === $key ? 'active' : '' ?>"
@@ -525,7 +589,7 @@ function render_header(string $title, string $active = ''): void
     <div class="avatar" aria-hidden="true"><?= e(initials($user)) ?></div>
     <div class="who">
       <b><?= e($user) ?></b>
-      <span>Administrator</span>
+      <span>admin@lightsync.io</span>
     </div>
     <a class="btn btn-ghost" href="<?= url('logout.php') ?>"><i class="fa-solid fa-door-open"></i></a>
   </div>
@@ -550,34 +614,114 @@ window.CSRF_TOKEN = <?= json_encode(csrf_token()) ?>;
 <script>
 (function () {
   'use strict';
+  
+  // Update global header clock
+  function updateGlobalClock() {
+    var timeEl = document.getElementById('globalTime');
+    var dateEl = document.getElementById('globalDate');
+    if (!timeEl || !dateEl) return;
+
+    var now = new Date();
+    var hours = now.getHours();
+    var minutes = now.getMinutes();
+    var seconds = now.getSeconds();
+    var ampm = hours >= 12 ? 'PM' : 'AM';
+    hours = hours % 12;
+    hours = hours ? hours : 12;
+    minutes = minutes < 10 ? '0' + minutes : minutes;
+    seconds = seconds < 10 ? '0' + seconds : seconds;
+    
+    timeEl.textContent = hours + ':' + minutes + ':' + seconds + ' ' + ampm;
+    
+    var days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    var months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    var dayName = days[now.getDay()];
+    var monthName = months[now.getMonth()];
+    var date = now.getDate();
+    var year = now.getFullYear();
+    
+    dateEl.textContent = dayName + ', ' + monthName + ' ' + date + ', ' + year;
+  }
+  
+  updateGlobalClock();
+  setInterval(updateGlobalClock, 1000);
+  
+  // Legacy clock support for existing pages
   var clockEl = document.getElementById('liveClock');
   var dateEl  = document.getElementById('liveDate');
-  if (!clockEl || !dateEl) return;
+  if (clockEl && dateEl) {
+    var timeOptions = {
+      timeZone: 'Asia/Manila',
+      hour12: true,
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit'
+    };
+    var dateOptions = {
+      timeZone: 'Asia/Manila',
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric'
+    };
 
-  var timeOptions = {
-    timeZone: 'Asia/Manila',
-    hour12: true,
-    hour: 'numeric',
-    minute: '2-digit',
-    second: '2-digit'
-  };
-  var dateOptions = {
-    timeZone: 'Asia/Manila',
-    weekday: 'long',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric'
-  };
+    function updateClock() {
+      var now = new Date();
+      clockEl.textContent = now.toLocaleTimeString('en-PH', timeOptions);
+      clockEl.dateTime = now.toISOString();
+      dateEl.textContent = now.toLocaleDateString('en-PH', dateOptions);
+    }
 
-  function updateClock() {
-    var now = new Date();
-    clockEl.textContent = now.toLocaleTimeString('en-PH', timeOptions);
-    clockEl.dateTime = now.toISOString();
-    dateEl.textContent = now.toLocaleDateString('en-PH', dateOptions);
+    updateClock();
+    setInterval(updateClock, 1000);
   }
-
-  updateClock();
-  setInterval(updateClock, 1000);
+  
+  // Mobile menu toggle
+  var mobileMenuBtn = document.querySelector('.mobile-menu-btn');
+  var topbar = document.querySelector('.topbar');
+  if (mobileMenuBtn && topbar) {
+    mobileMenuBtn.addEventListener('click', function(e) {
+      e.stopPropagation();
+      // Check screen size
+      var isDesktop = window.innerWidth > 860;
+      
+      if (isDesktop) {
+        // Desktop: toggle collapsed state
+        topbar.classList.toggle('sidebar-collapsed');
+        // Save preference
+        var isCollapsed = topbar.classList.contains('sidebar-collapsed');
+        try {
+          localStorage.setItem('sidebarCollapsed', isCollapsed ? '1' : '0');
+        } catch (e) {}
+      } else {
+        // Mobile: toggle mobile-open state
+        topbar.classList.toggle('mobile-open');
+      }
+    });
+    
+    // Restore sidebar state on desktop
+    try {
+      var savedState = localStorage.getItem('sidebarCollapsed');
+      if (savedState === '1' && window.innerWidth > 860) {
+        topbar.classList.add('sidebar-collapsed');
+      }
+    } catch (e) {}
+    
+    // Close mobile menu when clicking outside (on overlay or body)
+    document.addEventListener('click', function(e) {
+      if (window.innerWidth <= 860 && 
+          topbar.classList.contains('mobile-open') &&
+          !topbar.contains(e.target) && 
+          !mobileMenuBtn.contains(e.target)) {
+        topbar.classList.remove('mobile-open');
+      }
+    });
+    
+    // Prevent clicks inside sidebar from closing it
+    topbar.addEventListener('click', function(e) {
+      e.stopPropagation();
+    });
+  }
 })();
 </script>
 <script src="<?= url('assets/js/app.js') ?>" defer></script>

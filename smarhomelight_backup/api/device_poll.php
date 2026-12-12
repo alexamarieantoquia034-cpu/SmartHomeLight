@@ -2,15 +2,16 @@
 /**
  * API: ESP32 long-poll endpoint.
  *
- * GET  /api/device_poll.php?key=DEVICE_KEY&rssi=-55&ip=192.168.1.50
+ * GET  /api/device_poll.php?key=DEVICE_KEY&ldr=1830&room_dark=1&rssi=-55&ip=192.168.1.50
  *
- * The device authenticates with its device_key, sends its current state, and
- * receives any queued commands in one round-trip.
+ * The device authenticates with its device_key, sends its LDR reading and
+ * liveness info, and receives queued commands plus the desired state.
  *
  * Response JSON:
  *   { "ok":true, "server_time":"...",
- *     "commands":[ {"id":1,"command":"set_state","payload":{...}} ],
- *     "desired": { "is_on":1,"brightness":100,"color":[255,214,175],"mode":"white" } }
+ *     "commands":[ {"id":1,"status":"pending","command":"set_state","payload":{...}} ],
+ *     "desired": { "is_on":1,"brightness":100,"color":[255,214,175],"mode":"white","op_mode":"auto" },
+ *     "op_mode":"auto", "poll_interval":5 }
  */
 declare(strict_types=1);
 
@@ -78,14 +79,16 @@ $deviceId = (int)$device['id'];
 // command before it was ever delivered. The device's real status lives in
 // the devices.actual_* columns and is updated by device_heartbeat.php.
 
-// ---- 3. Mark previously delivered commands as done ------------------------
+// ---- 3. Mark previously acknowledged commands as done ------------------------
+// Only mark as 'done' after we receive explicit acknowledgment from the ESP32.
+// Do NOT mark 'sent' commands as 'done' merely because another poll or heartbeat arrived.
 db()->prepare("UPDATE commands SET status='done', executed_at=NOW()
-              WHERE device_id = ? AND status = 'sent'")->execute([$deviceId]);
+              WHERE device_id = ? AND status = 'acknowledged'")->execute([$deviceId]);
 
 // ---- 4. Hand over any pending commands ------------------------------------
 $stmt = db()->prepare(
-    "SELECT id, command, payload FROM commands
-      WHERE device_id = ? AND status = 'pending'
+    "SELECT id, command, payload, status FROM commands
+      WHERE device_id = ? AND status IN ('pending','sent')
       ORDER BY id ASC LIMIT 10"
 );
 $stmt->execute([$deviceId]);
@@ -93,13 +96,15 @@ $commands = $stmt->fetchAll();
 
 foreach ($commands as &$c) {
     $c['payload'] = json_decode((string)$c['payload'], true) ?: new stdClass();
+    // Include the current status so the ESP32 knows if a command is pending, sent, done, or acknowledged
+    $c['status'] = (string)($c['status'] ?? 'pending');
 }
 unset($c);
 
 if ($commands) {
     $ids = array_column($commands, 'id');
     $in  = implode(',', array_map('intval', $ids));
-    db()->prepare("UPDATE commands SET status='sent' WHERE id IN ($in)")->execute();
+    db()->prepare("UPDATE commands SET status='sent' WHERE id IN ($in) AND status='pending'")->execute();
 }
 
 // ---- 5. Return the authoritative desired state ----------------------------

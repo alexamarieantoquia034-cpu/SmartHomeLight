@@ -44,7 +44,9 @@ function db(): PDO
         $pdo = new PDO($dsn, $cfg['user'], $cfg['pass'], $options);
     } catch (PDOException $e) {
         http_response_code(500);
-        exit('Database connection failed. Check includes/config.php and run install.php. (' . $e->getMessage() . ')');
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['ok' => false, 'error' => 'Database connection failed']);
+        exit;
     }
 
     // Align MySQL's clock with PHP's configured timezone.
