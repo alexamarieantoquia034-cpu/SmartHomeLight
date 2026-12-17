@@ -1,0 +1,3 @@
+void doCommandAck(uint32_t commandId, const char* status, const char* error = nullptr);
+
+// ... rest of the existing file content ...

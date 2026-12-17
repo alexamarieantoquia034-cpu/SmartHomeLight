@@ -1,0 +1,23 @@
+git add .gitignore README.md api assets cron database devices.php esp32 history.php includes index.php lightroom.php login.php logout.php schedules.php setup_admin.php setup_admin2.php smart_light.ino
+
+# Windows reserved file
+NUL
+
+# Private configuration and credentials
+esp32/device_key.txt
+
+# Build files
+esp32/smart_light/build/
+
+# Backup files
+*.bak
+
+# Temporary testing files
+_poll_body.txt
+_polltest.txt
+_preview*.html
+_sim.py
+_cam_off.jpg
+_real_*.png
+_shot_*.png
+_shot_*.jpg
